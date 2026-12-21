@@ -14,3 +14,4 @@ lake build
 lake env leanchecker -v Scheduler
 lake env lean -DwarningAsError=true Verify.lean
 lake env lean -DwarningAsError=true --run Trace.lean | diff -u ../workerpool/testdata/eligibility.txt -
+lake env lean -DwarningAsError=true --run Surplus.lean | diff -u ../workerpool/testdata/surplus.txt -

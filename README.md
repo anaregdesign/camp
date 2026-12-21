@@ -35,10 +35,11 @@ Register all tasks before calling `Run`. Each gets an initial turn. Event handle
 - `Path` groups tasks into round-robin levels. Empty paths are valid. Identity and paths are opaque.
 - `DefaultLimits` sets 8 workers, 4 streams, 4 controls, 256 MiB of charged payloads, 1,024 wake notifications and 65,536 task registrations. Size the limits for the largest valid operation. Registration metadata and the active index have a separate bound from notifications.
 - Declare a complete `Cost` before starting. A stream step can use `Cost{Streams: 1, Bytes: window}` and call `workerpool.WithWorker(ctx, process)` after receipt. The step retains its stream and byte credits while waiting for one worker. Keep processing synchronous and obey cancellation. Account for any child work in the original cost.
+- When one resource is full, the scheduler protects the largest earlier blocked request in each dimension. Later tasks can use the surplus. For example, a stream waiting for a slot and 1 MiB leaves another 3 MiB usable by workers when 4 MiB are free.
 - `Stats` reports reservations, registrations and the lengths of the pending set and notification queue. It cannot measure memory outside the declared budget.
 
 ## Verification
 
-Run `bash scripts/verify.sh` with Go 1.26 and Elan. CI verifies dependency isolation, race tests, Lean declarations and kernel replay. The [model](formal/Scheduler.lean) covers single-task eligibility, wake coalescing, cancellation barriers and resource accounting. [TestOracle](workerpool/pool_test.go) compares 324 combinations at four observation times. The tests also exercise rotation, saturation, stream upgrades and shutdown. Fairness depends on terminating callbacks. Real transport, recovery and end-to-end progress belong to consumers.
+Run `bash scripts/verify.sh` with Go 1.26 and Elan. CI verifies dependency isolation, race tests, Lean declarations and kernel replay. The [model](formal/Scheduler.lean) covers single-task eligibility, wake coalescing, cancellation barriers and resource accounting. [TestOracle](workerpool/pool_test.go) compares 324 combinations at four observation times. `TestSurplusOracle` compares 294 pairs of blocked requests against Lean across all four resource dimensions. The tests also exercise rotation, saturation, stream upgrades and shutdown. Fairness depends on terminating callbacks. Real transport, recovery and end-to-end progress belong to consumers.
 
 [Contract](docs/specification.md) · [Issue #1](https://github.com/anaregdesign/camp/issues/1)

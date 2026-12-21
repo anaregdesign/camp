@@ -236,7 +236,7 @@ func (p *Pool) Run(parent context.Context) error {
 			heap.Pop(&p.timers).(*entry).node.activate()
 		}
 		free := p.available()
-		e := p.root.take(&free, free.Workers > 0)
+		e := p.root.take(&free, free)
 		if e != nil {
 			if e.wait != nil {
 				e.run.borrowed = true
