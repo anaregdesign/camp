@@ -25,7 +25,10 @@ func DefaultLimits() Limits {
 // Cost is reserved as a unit. A task without any slot charges uses one worker.
 type Cost struct {
 	Workers, Streams, Controls int
-	Bytes                      int64
+	// Receivers selects the single long-lived multiplexed source. It must
+	// charge positive Bytes and no other slots. Use WithWorker to process.
+	Receivers int
+	Bytes     int64
 }
 
 // Task has a globally unique ID within its pool. Path groups peers at each
@@ -59,6 +62,7 @@ type Stats struct {
 }
 
 type Pool struct {
+	receiverBytes, largestBytes   int64
 	mu                            sync.Mutex
 	limits                        Limits
 	tasks                         map[string]*entry
@@ -104,11 +108,24 @@ func (p *Pool) Register(t Task) error {
 		return fmt.Errorf("workerpool: invalid, duplicate or excess task %q", t.ID)
 	}
 	c := &t.Cost
-	if c.Workers == 0 && c.Streams == 0 && c.Controls == 0 {
+	if c.Workers == 0 && c.Streams == 0 && c.Controls == 0 && c.Receivers == 0 {
 		c.Workers = 1
 	}
-	if c.Workers < 0 || c.Streams < 0 || c.Controls < 0 || c.Bytes < 0 || !p.available().fits(*c) {
+	if c.Receivers < 0 || c.Workers < 0 || c.Streams < 0 || c.Controls < 0 || c.Bytes < 0 || !p.available().fits(*c) {
 		return fmt.Errorf("workerpool: invalid or unschedulable task %q", t.ID)
+	}
+	// A permanent receiver must leave every other task individually
+	// schedulable. Use subtraction so even a MaxInt64 limit is safe.
+	if c.Receivers != 0 {
+		if p.receiverBytes != 0 || c.Workers != 0 || c.Streams != 0 || c.Controls != 0 || c.Bytes == 0 || c.Bytes > p.limits.Bytes-p.largestBytes {
+			return fmt.Errorf("workerpool: invalid or unschedulable receiver %q", t.ID)
+		}
+		p.receiverBytes = c.Bytes
+	} else {
+		if c.Bytes > p.limits.Bytes-p.receiverBytes {
+			return fmt.Errorf("workerpool: task %q cannot fit alongside receiver", t.ID)
+		}
+		p.largestBytes = max(p.largestBytes, c.Bytes)
 	}
 	g := &p.root
 	for _, k := range t.Path {
@@ -346,7 +363,7 @@ func (r *invocation) finish(result Result) {
 	p.notify()
 }
 
-// WithWorker upgrades a stream or control step for synchronous work after
+// WithWorker upgrades a stream, receiver or control step for synchronous work after
 // receipt. The step retains its existing reservations while waiting. The
 // supplied context must descend from the live step. Do not call concurrently.
 func WithWorker(ctx context.Context, fn func(context.Context) Result) Result {

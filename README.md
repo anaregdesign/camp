@@ -42,8 +42,12 @@ Call `p.Quiesce()` to refuse new work while admitted steps finish. The channel r
 - When one resource is full, the scheduler protects the largest earlier blocked request in each dimension. Later tasks can use the surplus. For example, a stream waiting for a slot and 1 MiB leaves another 3 MiB usable by workers when 4 MiB are free.
 - `Stats` reports reservations, registrations and the lengths of the pending set and notification queue. It cannot measure memory outside the declared budget.
 
+## Multiplexed event sources
+
+Register at most one long-lived receiver using `Cost{Receivers: 1, Bytes: window}`. A receiver has its own slot independent of ordinary streams and controls. Leave enough bytes for the largest other task to run alongside it. Use `WithWorker` during synchronous processing, then release that worker before reading again. The receiver must stop its read on `p.Quiescing()` or cancellation, and join any owned operations before returning. Camp never interprets a destination or opens a connection.
+
 ## Verification
 
-Run `bash scripts/verify.sh` with Go 1.26 and Elan. CI verifies dependency isolation, race tests, Lean declarations and kernel replay. The [model](formal/Scheduler.lean) covers single-task eligibility, wake coalescing, cancellation barriers and resource accounting. [TestOracle](workerpool/pool_test.go) compares 324 combinations at four observation times. `TestSurplusOracle` compares 294 pairs of blocked requests against Lean across all four resource dimensions. The shutdown oracle compares 27 three-event sequences, including cancellation and completion in either order. The tests also exercise rotation, saturation, stream upgrades and shutdown. Fairness depends on terminating callbacks. Real transport, recovery and end-to-end progress belong to consumers.
+Run `bash scripts/verify.sh` with Go 1.26 and Elan. CI verifies dependency isolation, race tests, Lean declarations and kernel replay. The [model](formal/Scheduler.lean) covers single-task eligibility, wake coalescing, cancellation barriers and resource accounting. [TestOracle](workerpool/pool_test.go) compares 324 combinations at four observation times. `TestSurplusOracle` compares 294 pairs of blocked requests against Lean across all five resource dimensions. The receiver oracle checks both registration orders at 125 combinations of budget and costs. The shutdown oracle compares 27 three-event sequences, including cancellation and completion in either order. The tests also exercise rotation, saturation, stream upgrades and shutdown. Fairness depends on terminating callbacks. Real transport, recovery and end-to-end progress belong to consumers.
 
 [Contract](docs/specification.md) · [Issue #1](https://github.com/anaregdesign/camp/issues/1)
