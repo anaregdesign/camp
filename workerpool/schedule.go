@@ -52,11 +52,11 @@ func (n *node) remove() {
 // Rotate only after admission. A blocked request holds its place and
 // prevents smaller requests from continually consuming needed resources.
 // Already admitted streams must still be able to finish using a worker.
-func (g *group) take(free *Cost, canUpgrade bool) *entry {
+func (g *group) take(free *Cost, available Cost) *entry {
 	for el := g.ready.Front(); el != nil; el = el.Next() {
 		n := el.Value.(*node)
 		if n.group != nil {
-			if e := n.group.take(free, canUpgrade); e != nil {
+			if e := n.group.take(free, available); e != nil {
 				if n.elem != nil {
 					g.ready.MoveToBack(n.elem)
 				}
@@ -66,28 +66,27 @@ func (g *group) take(free *Cost, canUpgrade bool) *entry {
 		}
 		e := n.entry
 		if e.wait != nil {
-			if !canUpgrade {
+			if available.Workers == 0 {
 				continue
 			}
 		} else if !free.fits(e.cost) {
-			if e.cost.Workers > 0 {
-				free.Workers = 0
-			}
-			if e.cost.Streams > 0 {
-				free.Streams = 0
-			}
-			if e.cost.Controls > 0 {
-				free.Controls = 0
-			}
-			if e.cost.Bytes > 0 {
-				free.Bytes = 0
-			}
+			free.protect(available, e.cost)
 			continue
 		}
 		n.remove()
 		return e
 	}
 	return nil
+}
+
+// Protect only the largest skipped request for each resource. The original
+// snapshot is shared across all levels of this selection pass. Clearing every
+// shared budget on a full stream would also stall workers needing a few bytes.
+func (f *Cost) protect(available, request Cost) {
+	f.Workers = min(f.Workers, max(0, available.Workers-request.Workers))
+	f.Streams = min(f.Streams, max(0, available.Streams-request.Streams))
+	f.Controls = min(f.Controls, max(0, available.Controls-request.Controls))
+	f.Bytes = min(f.Bytes, max(0, available.Bytes-request.Bytes))
 }
 
 func (p *Pool) available() Cost {

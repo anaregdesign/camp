@@ -266,7 +266,7 @@ func TestOverflowAndStaleCompletion(t *testing.T) {
 	var previous *invocation
 	for range 10 {
 		free := p.available()
-		e := p.root.take(&free, true)
+		e := p.root.take(&free, free)
 		r := p.claim(e, now)
 		if previous != nil {
 			previous.finish(Result{Err: errors.New("stale")})
@@ -295,7 +295,7 @@ func TestOverflowAndStaleCompletion(t *testing.T) {
 	r.finish(Result{})
 	for i := range 9 {
 		free := p.available()
-		if n := p.root.take(&free, true); n == nil || n.id != fmt.Sprint(i) {
+		if n := p.root.take(&free, free); n == nil || n.id != fmt.Sprint(i) {
 			t.Fatal("lost task at overflow", i)
 		}
 	}

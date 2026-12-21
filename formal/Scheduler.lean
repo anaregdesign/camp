@@ -98,4 +98,17 @@ theorem restore (lim u n : Nat) (h : u + n ≤ lim) :
     change lim (change lim u (.reserve n true)) (.release n) = u := by
   rw [fits lim u n h]
   simp [change]
+-- A selection pass examines a fixed snapshot of free capacity.
+-- Protect the largest request seen at each resource, without charging it.
+def surplus (available previous request : Nat) : Nat :=
+  min previous (available - request)
+
+theorem protect_max (a x y : Nat) :
+    surplus a (a - x) y = a - max x y := by unfold surplus; omega
+
+theorem protected_capacity (a x y n : Nat) (h : n ≤ surplus a (a - x) y) :
+    n + min a (max x y) ≤ a := by rw [protect_max] at h; omega
+
+theorem available_to_later (a x y n : Nat) (h : max x y + n ≤ a) :
+    n ≤ surplus a (a - x) y := by rw [protect_max]; omega
 end Scheduler
