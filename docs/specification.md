@@ -1,12 +1,12 @@
 # Camp · SharedWorkerPool
 
-[Issue #1](https://github.com/anaregdesign/camp/issues/1) · Namespace decision and SharedWorkerPool draft · 2026-12-22
+[Issue #1](https://github.com/anaregdesign/camp/issues/1) · Namespace decision and SharedWorkerPool contract · 2026-12-22
 
 A service can run on its own or inside Carabiner. Both deployments use the same product logic. Adding a Namespace changes the registered data destinations while the background execution limits stay fixed.
 
 **Agreed scope.** Camp provides independent Go libraries. Products retain standalone commands. All Namespaces in a process share background resources. Prefer events to periodic work. The caller authorizes end users and chooses the Namespace. Each Product derives `<product>.<namespace>`. Start with empty storage and remove compatibility-only code.
 
-**Proposed design.** Start with one Go package, `workerpool`. Camp owns resource limits and scheduling. Each Product implements its own Namespace in its own repository. The sections below separate pool behavior from product integration examples. The naming decision and fresh initialization are fixed. Scheduling details remain open for review. The NS identifiers preserve the earlier design references.
+**Package.** Camp provides one Go package, `workerpool`. Camp owns resource limits and scheduling. Each Product implements its own Namespace in its own repository. The sections below separate pool behavior from product integration examples. The naming decision and fresh initialization are fixed. The [public API](../README.md) lists the default budgets. The NS identifiers preserve the earlier design references.
 
 ## 1. Ownership and lifecycle
 
@@ -71,7 +71,7 @@ On Drain, become unready, stop admission and new claims, cancel active work and 
 | `W` | Concurrent executing Steps including child work. Run children inline when no extra slot is available. |
 | `S` | Concurrent background Streams, including blocked readers and reconnects. |
 | `C` | Concurrent control operations. Keep capacity for ACK and recovery independent of idle reads. |
-| `Q` | Number of waiting entries in the Queue. Keep one pending bit per registration when full. |
+| `Q` | Number of buffered Wake notifications in the Queue. Keep one pending bit per registration when full. |
 | `B` | Reserved and retained encoded delivery bytes. Charge duplicates and queued and active data until released. |
 
 Use positive limits. Reserve all resources needed for a particular operation together or roll back every partial reservation. Ensure that smaller arrivals cannot indefinitely prevent a waiting larger request from obtaining capacity. Ensure a legal maximum single delivery fits, including any window that must be replayed. Reserve credit before receiving data. Never hold a Worker while waiting for an idle Stream or a retry time. Limit connections and share them for the same endpoint, role and credentials. Share timers, monitoring and control loops. The Host and Products enforce connection and transport limits. Camp accounts for the reservations they submit. Configure a separate cap on registered metadata. The byte budget covers delivery data only. Measure total memory independently.
@@ -210,22 +210,22 @@ Configure one Namespace for each issuer deployment. The initializer, server and 
 
 ## 4. Review decisions and verification
 
-**Still open** · Go API signatures, default budgets, scheduling weights, maximum disconnected wait, RPC field encoding, Searchlight storage format and provisioning commands. The four-byte experiment used a single fixed prefix in memory. It does not establish production latency or throughput. Agree on acceptable regressions before measuring.
+**Still open** · Product-specific Go API signatures, maximum disconnected wait, RPC field encoding, Searchlight storage format and provisioning commands. The four-byte experiment used a single fixed prefix in memory. It does not establish production latency or throughput. Agree on acceptable regressions before measuring.
 
 | Scope | Evidence today | Required before adoption |
 | --- | --- | --- |
-| CAMP-01 to CAMP-04 | Existing standalone commands build without Carabiner. The new lifecycle is unverified. | Test isolated builds and startup, partial failure, cancellation, readiness, shutdown and late completion. |
+| CAMP-01 to CAMP-04 | Existing standalone commands build without Carabiner. The [scheduler checks](../README.md#verification) cover the local lifecycle. Product integration needs independent tests. | Test isolated builds and startup, partial failure, cancellation, readiness, shutdown and late completion. |
 | NS-02 | A separate two-field Lean review checks `encode_exact`, `no_collision` and `exact_bytes` for the grammar above. No product implementation is covered. | Compare every product implementation against the same valid and invalid examples. |
 | NS-08 | The model checks the nonempty, all-valid, all-completed ACK predicate given trusted flags. | Verify histories, timing, durable effects, ownership changes and lost replies against Hitch. |
 | NS-12 | The model bounds Worker and Stream occupancy assuming atomic admission and matching releases. | Measure all real resources. Include cancellation, hidden readers and process memory. |
 | NS-13 and NS-14 | Fairness and eventual progress are unverified. | Exercise queue overflow, retry timing, mixed workloads, failure, recovery and ownership transfer. |
 | NS-01, NS-03 to NS-07, NS-09 to NS-11 | New behavior is unverified. | Compare standalone and hosted behavior, isolation and fresh initialization on real storage. |
 
-Before implementation, model scheduling and lifecycle transitions in Lean. Test examples, boundaries, rejection and reachable states. Compare the same traces against Go. Then exercise faults, restarts and competing Replicas. For Searchlight compare old and proposed layouts on the same cluster shape and data, including concurrent maintenance, hot and cold reads, skewed Indexes, throughput, p95 and p99 latency, allocations and actual storage calls. Measure initialization separately.
+Model scheduling and lifecycle transitions in Lean. Test examples, boundaries, rejection and reachable states. Compare the same traces against Go. Then exercise faults, restarts and competing Replicas. For Searchlight compare old and proposed layouts on the same cluster shape and data, including concurrent maintenance, hot and cold reads, skewed Indexes, throughput, p95 and p99 latency, allocations and actual storage calls. Measure initialization separately.
 
 ## 5. Existing contracts
 
-The following links pin the reviewed `main` revisions. They describe current behavior and provide comparison points for this draft.
+The following links pin the reviewed `main` revisions. They describe current behavior and provide comparison points for the integration examples.
 
 | Repository | Issue | Source at review | Relevant requirements |
 | --- | --- | --- | --- |
@@ -247,7 +247,7 @@ G-054 was retired when NS-10 changed to fresh initialization. The terms below co
 | ID | Term | Meaning | Used in |
 | --- | --- | --- | --- |
 | G-001 | Camp | Shared Go libraries used in the calling process. | CAMP-01 |
-| G-002 | SharedWorkerPool | One process-local scheduler and its limits for background work. The proposed package is `workerpool`. | CAMP-02 |
+| G-002 | SharedWorkerPool | One process-local scheduler and its limits for background work. The package is `workerpool`. | CAMP-02 |
 | G-003 | Host | Code that opens resources, starts work and owns shutdown. A standalone command can be the Host. | CAMP-02 |
 | G-004 | Carabiner | The Host that can run multiple Products together. | CAMP-01 |
 | G-005 | Product | Whistle, Searchlight or Flashlight in this adoption plan. | NS-01 |

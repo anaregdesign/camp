@@ -1,11 +1,44 @@
 # Camp
 
-Shared Go libraries for the anaregdesign ecosystem.
+Camp is a Go library for bounded, event-driven background work. It depends only on the Go standard library. The host provides the work, owns the pool and decides when to shut down. Camp opens no network or storage connections.
 
-**Design review** · [SharedWorkerPool specification](docs/specification.md) · [Issue #1](https://github.com/anaregdesign/camp/issues/1)
+## Run a task
 
-The first proposed package, `workerpool`, lets a process share a fixed amount of background work across independent tasks. The same product code can run in a standalone command or in Carabiner.
+```go
+import (
+    "context"
+    "github.com/anaregdesign/camp/workerpool"
+)
 
-Camp schedules work using opaque identifiers. Each product owns its Namespace implementation, storage operations and delivery decisions. Callers authorize their users and choose a Namespace. Each product derives one Hitch Keyspace per Namespace, for example `whistle.flint`. See the [naming decision](docs/specification.md#ns-02--same-naming-tests-in-each-repository).
+func run(ctx context.Context, flush func(context.Context) error) error {
+    p, err := workerpool.New(workerpool.DefaultLimits())
+    if err != nil {
+        return err
+    }
+    err = p.Register(workerpool.Task{
+        ID: "flush",
+        Step: func(ctx context.Context) workerpool.Result {
+            return workerpool.Result{Err: flush(ctx)}
+        },
+    })
+    if err != nil {
+        return err
+    }
+    return p.Run(ctx)
+}
+```
 
-The target assumes fresh storage and one format. No Go package has been released.
+Register all tasks before calling `Run`. Each gets an initial turn. Event handlers can call `p.Wake("flush")` any time after registration. Repeated notifications coalesce. Each callback should finish one bounded operation and use `More` for immediate remaining work, `Next` for a timed check or `More` with `RetryAt` for a delayed retry. A non-nil `Err` stops the pool. Cancellation or `Drain` prevents new work. Wait for `Run` to return before closing clients.
+
+## Scheduling and budgets
+
+- `Path` groups tasks into round-robin levels. Empty paths are valid. Identity and paths are opaque.
+- `DefaultLimits` sets 8 workers, 4 streams, 4 controls, 256 MiB of charged payloads, 1,024 wake notifications and 65,536 task registrations. Size the limits for the largest valid operation. Registration metadata and the active index have a separate bound from notifications.
+- Declare a complete `Cost` before starting. A stream step can use `Cost{Streams: 1, Bytes: window}` and call `workerpool.WithWorker(ctx, process)` after receipt. The step retains its stream and byte credits while waiting for one worker. Keep processing synchronous and obey cancellation. Account for any child work in the original cost.
+- `Stats` reports reservations, registrations and the lengths of the pending set and notification queue. It cannot measure memory outside the declared budget.
+
+## Verification
+
+Run `bash scripts/verify.sh` with Go 1.26 and Elan. CI verifies dependency isolation, race tests, Lean declarations and kernel replay. The [model](formal/Scheduler.lean) covers single-task eligibility, wake coalescing, cancellation barriers and resource accounting. [TestOracle](workerpool/pool_test.go) compares 324 combinations at four observation times. The tests also exercise rotation, saturation, stream upgrades and shutdown. Fairness depends on terminating callbacks. Real transport, recovery and end-to-end progress belong to consumers.
+
+[Contract](docs/specification.md) · [Issue #1](https://github.com/anaregdesign/camp/issues/1)

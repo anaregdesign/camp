@@ -1,0 +1,5 @@
+name = "camp"
+defaultTargets = ["Scheduler"]
+[[lean_lib]]
+name = "Scheduler"
+leanOptions = {warningAsError = true}
