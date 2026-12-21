@@ -18,7 +18,7 @@ func TestSurplusOracle(t *testing.T) {
 	if len(rows) != 294 {
 		t.Fatal(len(rows))
 	}
-	cost := func(n int) Cost { return Cost{Workers: n, Streams: n, Controls: n, Bytes: int64(n)} }
+	cost := func(n int) Cost { return Cost{Workers: n, Streams: n, Controls: n, Receivers: n, Bytes: int64(n)} }
 	for _, line := range rows {
 		var a, x, y, want int
 		if _, err := fmt.Sscan(line, &a, &x, &y, &want); err != nil {

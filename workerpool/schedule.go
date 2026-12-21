@@ -86,17 +86,19 @@ func (f *Cost) protect(available, request Cost) {
 	f.Workers = min(f.Workers, max(0, available.Workers-request.Workers))
 	f.Streams = min(f.Streams, max(0, available.Streams-request.Streams))
 	f.Controls = min(f.Controls, max(0, available.Controls-request.Controls))
+	f.Receivers = min(f.Receivers, max(0, available.Receivers-request.Receivers))
 	f.Bytes = min(f.Bytes, max(0, available.Bytes-request.Bytes))
 }
 
 func (p *Pool) available() Cost {
 	l := p.limits
-	return Cost{l.Workers - p.used.Workers, l.Streams - p.used.Streams, l.Controls - p.used.Controls, l.Bytes - p.used.Bytes}
+	return Cost{Workers: l.Workers - p.used.Workers, Streams: l.Streams - p.used.Streams, Controls: l.Controls - p.used.Controls, Receivers: 1 - p.used.Receivers, Bytes: l.Bytes - p.used.Bytes}
 }
 func (f Cost) fits(c Cost) bool {
-	return c.Workers <= f.Workers && c.Streams <= f.Streams && c.Controls <= f.Controls && c.Bytes <= f.Bytes
+	return c.Receivers <= f.Receivers && c.Workers <= f.Workers && c.Streams <= f.Streams && c.Controls <= f.Controls && c.Bytes <= f.Bytes
 }
 func (u *Cost) add(c Cost, d int) {
+	u.Receivers += d * c.Receivers
 	u.Workers += d * c.Workers
 	u.Streams += d * c.Streams
 	u.Controls += d * c.Controls

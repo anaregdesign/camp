@@ -28,7 +28,7 @@ run_cmd do
       `Scheduler.available_to_later,
       `Scheduler.join_exact, `Scheduler.quiesce_live, `Scheduler.escalate,
       `Scheduler.stays_sealed, `Scheduler.barrier_trace, `Scheduler.last_finishes,
-      `Scheduler.restore] do
+      `Scheduler.coexist_iff, `Scheduler.registration_order, `Scheduler.one_receiver, `Scheduler.restore] do
     unless (env.find? required).any (·.isTheorem) do
       throwError "Missing scheduler theorem {required}"
   let mut thms : Nat := 0

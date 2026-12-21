@@ -16,3 +16,4 @@ lake env lean -DwarningAsError=true Verify.lean
 lake env lean -DwarningAsError=true --run Trace.lean | diff -u ../workerpool/testdata/eligibility.txt -
 lake env lean -DwarningAsError=true --run Surplus.lean | diff -u ../workerpool/testdata/surplus.txt -
 lake env lean -DwarningAsError=true --run Shutdown.lean | diff -u ../workerpool/testdata/shutdown.txt -
+lake env lean -DwarningAsError=true --run Receiver.lean | diff -u ../workerpool/testdata/receiver.txt -

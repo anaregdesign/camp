@@ -168,3 +168,25 @@ theorem last_finishes (g : Gate) (h : g ≠ .accepting) :
 example : joined ([.start,.quiesce,.cancel].foldl advance {}) = false := by decide
 example : joined ([.start,.quiesce,.complete].foldl advance {}) = true := by decide
 end Scheduler
+
+namespace Scheduler
+-- CAMP-07. Compare against the remaining budget so addition cannot wrap.
+def coexist (cap held incoming : Nat) :=
+  decide (held ≤ cap) && decide (incoming ≤ cap - held)
+
+theorem coexist_iff (b r t : Nat) :
+    coexist b r t = true ↔ r + t ≤ b := by
+  simp only [coexist,Bool.and_eq_true,decide_eq_true_eq]
+  omega
+
+theorem registration_order (b r t : Nat) : coexist b r t = coexist b t r := by
+  apply Bool.eq_iff_iff.mpr
+  rw [coexist_iff,coexist_iff,Nat.add_comm]
+
+theorem one_receiver {n : Nat} (h : Reach 1 n) : n = 0 ∨ n = 1 := by
+  have := bounded h
+  omega
+
+example : coexist 10 6 4 = true := by decide
+example : coexist 10 6 5 = false := by decide
+end Scheduler
