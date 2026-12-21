@@ -62,6 +62,20 @@ On Drain, become unready, stop admission and new claims, cancel active work and 
 - **Accept** · A healthy idle pool passes the check. Drain during the check changes the answer to false.
 - **Reject** · Returning Ready after a terminal error, activating half a configuration, or freeing a client while a Step can use it.
 
+### CAMP-05 · Quiesce
+
+[Issue #5](https://github.com/anaregdesign/camp/issues/5) adds a choice to the immediate cancellation in CAMP-04. Under the same lock as admission, `Quiesce` closes the `Quiescing` signal once, makes the pool unready and stops admission. Reject registration and Wake with `ErrStopped`. No check, retry, pending Task or ungranted `WithWorker` request may start after that point. Wake anyone waiting for that upgrade. A grant made before the barrier counts as admitted even if its callback has yet to run. While open, normal Wakes still respect the Retry floor.
+
+- **Accept** · A waiting Stream gives up its ungranted request when Quiesce starts. An admitted Worker can finish with its original context and reservation.
+- **Reject** · A queued upgrade holds up shutdown, a racing Wake admits a Step after Quiesce, or an already admitted operation loses its context just because of Quiesce.
+
+### CAMP-06 · Join and escalation
+
+Quiesce is irreversible and idempotent, including before `Run`. Before startup it closes `Started` and `Done`, and `Run` returns `ErrStopped`. Otherwise `Done` closes after the last admitted Step returns and all reservations are returned. A terminal error still fails `Run` during Quiesce. Drain, a terminal error or parent cancellation requests immediate cancellation even during Quiesce. Repeating Quiesce never undoes cancellation. No operation forces a callback to return. The Host must bound its wait, escalate when required and keep borrowed resources alive until Join. The Product owns any transfer of an Assignment after Join.
+
+- **Accept** · Two Steps are running at Quiesce. One returns, the Host calls Drain and the other observes cancellation. Join occurs only when that last Step returns.
+- **Reject** · Reporting Join on cancellation alone or transferring an Assignment while an admitted Step can still use it.
+
 ## 2. SharedWorkerPool
 
 ### NS-12 · Resource limits
@@ -214,6 +228,7 @@ Configure one Namespace for each issuer deployment. The initializer, server and 
 
 | Scope | Evidence today | Required before adoption |
 | --- | --- | --- |
+| CAMP-05 and CAMP-06 | `Scheduler.barrier_trace` and `Scheduler.join_exact` cover admission and Join. The finite oracle compares `TestShutdownOracle` with `formal/Shutdown.lean`. | Exercise upgrade races and escalation under the race detector. No bound on callback duration is proven. |
 | CAMP-01 to CAMP-04 | Existing standalone commands build without Carabiner. The [scheduler checks](../README.md#verification) cover the local lifecycle. Product integration needs independent tests. | Test isolated builds and startup, partial failure, cancellation, readiness, shutdown and late completion. |
 | NS-02 | A separate two-field Lean review checks `encode_exact`, `no_collision` and `exact_bytes` for the grammar above. No product implementation is covered. | Compare every product implementation against the same valid and invalid examples. |
 | NS-08 | The model checks the nonempty, all-valid, all-completed ACK predicate given trusted flags. | Verify histories, timing, durable effects, ownership changes and lost replies against Hitch. |
@@ -343,3 +358,7 @@ G-054 was retired when NS-10 changed to fresh initialization. The terms below co
 | G-096 | Projection | Flashlight work that reflects stored changes in derived data. | CAMP-02 |
 | G-097 | Maintenance | Searchlight work to combine runs and recover or reclaim obsolete storage. | CAMP-02 |
 | G-098 | Round-robin | Rotating selection in which eligible peers get a turn before the same peer repeats. | NS-13 |
+| G-099 | Quiesce | Irreversible end of admission that allows admitted Steps to finish. The public method is `Quiesce`. | CAMP-05 |
+| G-100 | Join | Observed completion of all admitted Steps after admission ends, signalled by `Done`. | CAMP-06 |
+| G-101 | Escalation | Immediate cancellation request during Quiesce, including a subsequent Drain. | CAMP-06 |
+| G-102 | Upgrade | A Stream or Control Step's request for one Worker slot through `WithWorker`. | CAMP-05 |

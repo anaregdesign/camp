@@ -59,25 +59,25 @@ type Stats struct {
 }
 
 type Pool struct {
-	mu                    sync.Mutex
-	limits                Limits
-	tasks                 map[string]*entry
-	root                  group
-	timers                deadlines
-	used                  Cost
-	active, pending       int
-	running, draining     bool
-	ctx                   context.Context
-	cancel                context.CancelFunc
-	err                   error
-	started, done, signal chan struct{}
+	mu                            sync.Mutex
+	limits                        Limits
+	tasks                         map[string]*entry
+	root                          group
+	timers                        deadlines
+	used                          Cost
+	active, pending               int
+	running, draining             bool
+	ctx                           context.Context
+	cancel                        context.CancelFunc
+	err                           error
+	started, done, signal, sealed chan struct{}
 }
 
 func New(l Limits) (*Pool, error) {
 	if l.Workers <= 0 || l.Streams <= 0 || l.Controls <= 0 || l.Bytes <= 0 || l.Queue <= 0 || l.Registrations <= 0 {
 		return nil, errors.New("workerpool: all limits must be positive")
 	}
-	return &Pool{limits: l, tasks: map[string]*entry{}, started: make(chan struct{}), done: make(chan struct{}), signal: make(chan struct{}, min(l.Queue, l.Registrations))}, nil
+	return &Pool{limits: l, tasks: map[string]*entry{}, started: make(chan struct{}), done: make(chan struct{}), sealed: make(chan struct{}), signal: make(chan struct{}, min(l.Queue, l.Registrations))}, nil
 }
 
 func (p *Pool) Started() <-chan struct{} { return p.started }
@@ -176,19 +176,40 @@ func (p *Pool) schedule(e *entry, now time.Time) {
 	}
 }
 
-func (p *Pool) stop(err error) {
+// Quiescing is closed when the pool stops admitting work, including on Drain.
+// An active callback may use this signal to end a bounded idle wait early.
+func (p *Pool) Quiescing() <-chan struct{} { return p.sealed }
+
+// Quiesce stops admission without cancelling admitted steps. Wait for Done
+// before handing off borrowed resources. Drain can still request cancellation.
+func (p *Pool) Quiesce() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.seal()
+}
+
+func (p *Pool) seal() {
 	if p.draining {
 		return
 	}
 	p.draining = true
-	p.err = err
+	close(p.sealed)
 	if !p.running {
 		close(p.started)
 		close(p.done)
 		return
 	}
-	p.cancel()
 	p.notify()
+}
+
+func (p *Pool) stop(err error) {
+	p.seal()
+	if p.running {
+		if p.err == nil {
+			p.err = err
+		}
+		p.cancel()
+	}
 }
 
 // Drain immediately ends admission and requests cancellation. Wait on Done
@@ -221,6 +242,7 @@ func (p *Pool) Run(parent context.Context) error {
 		}
 		if p.draining {
 			if p.active == 0 {
+				p.cancel()
 				close(p.done)
 				err := p.err
 				p.mu.Unlock()
@@ -350,6 +372,7 @@ func WithWorker(ctx context.Context, fn func(context.Context) Result) Result {
 	select {
 	case <-ctx.Done():
 	case <-p.ctx.Done():
+	case <-p.sealed:
 	case <-wait:
 	}
 	p.mu.Lock()

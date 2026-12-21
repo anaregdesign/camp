@@ -112,3 +112,59 @@ theorem protected_capacity (a x y n : Nat) (h : n ≤ surplus a (a - x) y) :
 theorem available_to_later (a x y n : Nat) (h : max x y + n ≤ a) :
     n ≤ surplus a (a - x) y := by rw [protect_max]; omega
 end Scheduler
+
+namespace Scheduler
+
+-- CAMP-05/06. Events linearize under the pool lock. The counter includes
+-- admitted callbacks until they return, including a callback on a Stream.
+inductive Gate where
+  | accepting | quiet | cancelling
+  deriving DecidableEq, Repr
+
+structure Life where
+  gate : Gate := .accepting
+  active : Nat := 0
+  deriving DecidableEq, Repr
+
+inductive Action where
+  | start | quiesce | cancel | complete | fail
+  deriving DecidableEq, Repr
+
+def advance (s : Life) : Action → Life
+  | .start => if s.gate = .accepting then {s with active := s.active + 1} else s
+  | .quiesce => if s.gate = .accepting then {s with gate := .quiet} else s
+  | .cancel => {s with gate := .cancelling}
+  | .complete => {s with active := s.active - 1}
+  | .fail => ⟨.cancelling, s.active - 1⟩
+
+def joined (s : Life) := s.gate != .accepting && s.active == 0
+
+theorem join_exact (s : Life) :
+    joined s = true ↔ s.gate ≠ .accepting ∧ s.active = 0 := by simp [joined]
+
+theorem quiesce_live (n : Nat) :
+    advance ⟨.accepting,n⟩ .quiesce = ⟨.quiet,n⟩ := rfl
+
+theorem escalate (s : Life) :
+    advance (advance s .quiesce) .cancel = ⟨.cancelling, s.active⟩ := by
+  cases s with | mk g _ => cases g <;> rfl
+
+theorem stays_sealed (s : Life) (a : Action) (h : s.gate ≠ .accepting) :
+    (advance s a).gate ≠ .accepting ∧ (advance s a).active ≤ s.active := by
+  cases a <;> simp [advance,h]
+
+theorem barrier_trace (s : Life) (xs : List Action) (h : s.gate ≠ .accepting) :
+    (xs.foldl advance s).gate ≠ .accepting ∧ (xs.foldl advance s).active ≤ s.active := by
+  induction xs generalizing s with
+  | nil => exact ⟨h,Nat.le_refl _⟩
+  | cons a rest ih =>
+    obtain ⟨closed,cap⟩ := stays_sealed s a h
+    obtain ⟨finalClosed,finalCap⟩ := ih _ closed
+    exact ⟨finalClosed, Nat.le_trans finalCap cap⟩
+
+theorem last_finishes (g : Gate) (h : g ≠ .accepting) :
+    joined (advance ⟨g,1⟩ .complete) = true := by simp [join_exact,advance,h]
+
+example : joined ([.start,.quiesce,.cancel].foldl advance {}) = false := by decide
+example : joined ([.start,.quiesce,.complete].foldl advance {}) = true := by decide
+end Scheduler

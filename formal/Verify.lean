@@ -26,6 +26,8 @@ run_cmd do
       `Scheduler.protect_max,
       `Scheduler.protected_capacity,
       `Scheduler.available_to_later,
+      `Scheduler.join_exact, `Scheduler.quiesce_live, `Scheduler.escalate,
+      `Scheduler.stays_sealed, `Scheduler.barrier_trace, `Scheduler.last_finishes,
       `Scheduler.restore] do
     unless (env.find? required).any (·.isTheorem) do
       throwError "Missing scheduler theorem {required}"

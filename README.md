@@ -30,6 +30,10 @@ func run(ctx context.Context, flush func(context.Context) error) error {
 
 Register all tasks before calling `Run`. Each gets an initial turn. Event handlers can call `p.Wake("flush")` any time after registration. Repeated notifications coalesce. Each callback should finish one bounded operation and use `More` for immediate remaining work, `Next` for a timed check or `More` with `RetryAt` for a delayed retry. A non-nil `Err` stops the pool. Cancellation or `Drain` prevents new work. Wait for `Run` to return before closing clients.
 
+## Planned shutdown
+
+Call `p.Quiesce()` to refuse new work while admitted steps finish. The channel returned by `p.Quiescing()` closes as soon as admission stops. A stream waiting for a worker slot gives up its request. Let the host own a separate shutdown deadline. To cancel active steps, call `p.Drain()` or cancel the parent context. Check the result of `Run` and wait for every step before handing off external resources. A stuck callback can still delay shutdown.
+
 ## Scheduling and budgets
 
 - `Path` groups tasks into round-robin levels. Empty paths are valid. Identity and paths are opaque.
@@ -40,6 +44,6 @@ Register all tasks before calling `Run`. Each gets an initial turn. Event handle
 
 ## Verification
 
-Run `bash scripts/verify.sh` with Go 1.26 and Elan. CI verifies dependency isolation, race tests, Lean declarations and kernel replay. The [model](formal/Scheduler.lean) covers single-task eligibility, wake coalescing, cancellation barriers and resource accounting. [TestOracle](workerpool/pool_test.go) compares 324 combinations at four observation times. `TestSurplusOracle` compares 294 pairs of blocked requests against Lean across all four resource dimensions. The tests also exercise rotation, saturation, stream upgrades and shutdown. Fairness depends on terminating callbacks. Real transport, recovery and end-to-end progress belong to consumers.
+Run `bash scripts/verify.sh` with Go 1.26 and Elan. CI verifies dependency isolation, race tests, Lean declarations and kernel replay. The [model](formal/Scheduler.lean) covers single-task eligibility, wake coalescing, cancellation barriers and resource accounting. [TestOracle](workerpool/pool_test.go) compares 324 combinations at four observation times. `TestSurplusOracle` compares 294 pairs of blocked requests against Lean across all four resource dimensions. The shutdown oracle compares 27 three-event sequences, including cancellation and completion in either order. The tests also exercise rotation, saturation, stream upgrades and shutdown. Fairness depends on terminating callbacks. Real transport, recovery and end-to-end progress belong to consumers.
 
 [Contract](docs/specification.md) · [Issue #1](https://github.com/anaregdesign/camp/issues/1)
