@@ -1,12 +1,12 @@
 # Camp · SharedWorkerPool
 
-[Issue #1](https://github.com/anaregdesign/camp/issues/1) · Draft for review · 2026-12-22
+[Issue #1](https://github.com/anaregdesign/camp/issues/1) · Namespace decision and SharedWorkerPool draft · 2026-12-22
 
 A service can run on its own or inside Carabiner. Both deployments use the same product logic. Adding a Namespace changes the registered data destinations while the background execution limits stay fixed.
 
-**Agreed scope.** Camp provides independent Go libraries. Products retain standalone commands. All Namespaces in a process share background resources. Prefer events to periodic work. The calling Application decides end-user authorization.
+**Agreed scope.** Camp provides independent Go libraries. Products retain standalone commands. All Namespaces in a process share background resources. Prefer events to periodic work. The caller authorizes end users and chooses the Namespace. Each Product derives `<product>.<namespace>`. Start with empty storage and remove compatibility-only code.
 
-**Proposed design.** Start with one Go package, `workerpool`. Camp owns resource limits and scheduling. Each Product implements its own Namespace in its own repository. The sections below separate pool behavior from product integration examples. The rules are proposals for review. The NS identifiers preserve the earlier design references.
+**Proposed design.** Start with one Go package, `workerpool`. Camp owns resource limits and scheduling. Each Product implements its own Namespace in its own repository. The sections below separate pool behavior from product integration examples. The naming decision and fresh initialization are fixed. Scheduling details remain open for review. The NS identifiers preserve the earlier design references.
 
 ## 1. Ownership and lifecycle
 
@@ -83,7 +83,7 @@ Use positive limits. Reserve all resources needed for a particular operation tog
 
 Use event-driven Wake calls first. A Product can issue a Wake on a Hitch event or after a local commit. The caller supplies the next required check and Retry floor for each Task. Pending work is due now. Otherwise use the next check, if any. In both cases wait until the Retry floor for this operation. The check becomes due at equality with its Deadline. Keep independent Tasks for recovery that must run while a different operation backs off. Defer no earlier check just because a later Wake arrives.
 
-For Fairness, rotate eligible children at each level of the scheduling path, including Tasks at the leaves. Carabiner can organize work by Application, Namespace and Product. A standalone command can use fewer levels. Only the caller assigns meaning to them. After a bounded Step, put unfinished work behind waiting peers. During a running Step, a Wake only sets the pending bit. Preserve the round-robin position across overflow. Include pending registrations outside the Queue in the next selection. A Task delayed by backoff cannot block eligible peers. Fairness assumes finite registrations, eventual capacity and terminating Steps. Coalesce hints only. Never discard a message or an ACK obligation.
+For Fairness, rotate eligible children at each level of the scheduling path, including Tasks at the leaves. Carabiner can organize work by Namespace and Product. A standalone command can use fewer levels. Only the caller assigns meaning to them. After a bounded Step, put unfinished work behind waiting peers. During a running Step, a Wake only sets the pending bit. Preserve the round-robin position across overflow. Include pending registrations outside the Queue in the next selection. A Task delayed by backoff cannot block eligible peers. Fairness assumes finite registrations, eventual capacity and terminating Steps. Coalesce hints only. Never discard a message or an ACK obligation.
 
 - **Accept** · With `W=S=Q=1`, A runs while B wakes, then A wakes twice. With both eligible and no other work, B runs next and A runs once more. If A cannot retry before time 10, a Wake at 9 cannot start it early. A due check at 10 returning its next check at 20 does not run again at 10.
 - **Reject** · Always choosing the busiest Namespace, dropping a Wake when the Queue is full, or delaying the recovery Deadline on each hint.
@@ -97,58 +97,67 @@ Each Product checks assignment and history before processing. It supplies its ow
 - **Accept** · With one Stream, recover work written by another Replica to a disconnected target. An empty frame requires no ACK. Recover an interrupted operation from durable state.
 - **Reject** · Treating a missing notification as completion, waiting indefinitely on the first idle target or acknowledging after reassignment.
 
-## 3. Product integration examples
+## 3. Product integration
 
-The following requirements describe the work of the consuming repositories. They give reviewers common examples for comparing implementations. Camp has no Namespace API.
+Each product repository implements the naming decision. Camp has no Namespace API. The host and products share the following acceptance examples. Storage layouts, wire changes and initialization procedures still need implementation review.
+
+[carabiner #3](https://github.com/anaregdesign/carabiner/issues/3) · [flashlight #145](https://github.com/anaregdesign/flashlight/issues/145) · [whistle #47](https://github.com/anaregdesign/whistle/issues/47) · [searchlight #20](https://github.com/anaregdesign/searchlight/issues/20) · [flint #72](https://github.com/anaregdesign/flint/issues/72)
 
 ### NS-01 · Product ownership
 
-| Repository | Owns | Example for `shop` in `prod` |
+| Repository | Owns | Example for Namespace `flint` |
 | --- | --- | --- |
-| Flashlight | Namespace → Collection → Document | `prod.shop.flashlight.main` |
-| Searchlight | Namespace → Index → Document | `prod.shop.searchlight.main` |
-| Whistle | Namespace → Topic and Subscription | `prod.shop.whistle.main` |
+| Flashlight | Namespace → Collection → Document | `flashlight.flint` |
+| Searchlight | Namespace → Index → Document | `searchlight.flint` |
+| Whistle | Namespace → Topic and Subscription | `whistle.flint` |
 | Carabiner | Host configuration and checks for conflicting storage declarations | One process can open all three destinations |
 | Camp | Scheduling by caller-supplied opaque keys | The scheduler need not know any of the above names |
 
-- **Accept** · A caller uses `main` in all three Products. A second Searchlight Index in `main` needs no new Keyspace under this proposal.
-- **Reject** · A Product silently opens another Product's data or an unregistered `preview` route falls back to `main`.
+- **Accept** · A caller uses `flint` in all three Products. A second Searchlight Index in `flint` uses the same Searchlight Keyspace.
+- **Reject** · A Product silently opens another Product's data or an unregistered `preview` route falls back to `flint`.
 
 ### NS-02 · Same naming tests in each repository
 
-The proposed Binding is the ordered tuple (Environment, Application, Product, Namespace). Each Product validates its configuration and reports exact Keyspace declarations through its public hosting interface. The same code runs standalone and under Carabiner. Each Product builds its Registry at startup. Use that same resolver in its standalone commands and its public hosting code. Carabiner checks the declarations together for conflicting ownership. Multiple references from the same owner are legal. A separator creates no hierarchy or permissions in Hitch.
+A Binding consists of a Product and a Namespace. Each Product builds its Registry at startup and declares its exact Keyspaces through its public hosting interface. Use the same resolver standalone and under Carabiner. The Host checks each Declaration for conflicting owners before opening storage. Multiple references from the same owner are legal.
 
-Use `<environment>.<application>.<product>.<namespace>`. Each component matches `^[a-z][a-z0-9-]*$` in ASCII. Product literals are `flashlight`, `searchlight` and `whistle`. Limit the entire name including the three dots to 64 bytes. No normalization, trimming or truncation.
+Use `<product>.<namespace>`. The Product fixes the first component. The Namespace must match `^[a-z][a-z0-9-]*$` in ASCII. Count the whole name including the single dot. Reject anything over 64 bytes. No trimming, truncation, case conversion or parsing of hyphens. Hitch treats the result as one opaque name. This convention leaves the general Hitch grammar unchanged.
+
+| Product literal | Maximum Namespace bytes | Accept at 64 bytes | Reject at 65 bytes |
+| --- | --- | --- | --- |
+| `flashlight` | 53 | `a` repeated 53 times | `a` repeated 54 times |
+| `searchlight` | 52 | `a` repeated 52 times | `a` repeated 53 times |
+| `whistle` | 56 | `a` repeated 56 times | `a` repeated 57 times |
 
 | Example input | Expected result |
 | --- | --- |
-| `prod`, `shop`, `searchlight`, `main` | `prod.shop.searchlight.main` |
-| Change only the Application to `blog` | `prod.blog.searchlight.main` |
-| Change only the original Namespace to `preview` | `prod.shop.searchlight.preview` |
-| Append 42 copies of `a` to `prod.shop.searchlight.` | Accept exactly 64 bytes |
-| Append 43 copies instead | Reject 65 bytes before opening storage |
-| Empty component, `a.b`, `Main`, `item_v2` or an unknown Product | Reject the configuration |
-| Same declaration twice from different owners | Reject before serving. A Worker referencing its own configured destination is valid |
+| Searchlight with `flint` | `searchlight.flint` |
+| Same Product with `flint-prod` | `searchlight.flint-prod`, one Namespace |
+| Two callers using `flint` for the same Product in one cluster | Same destination, even with different identities |
+| Empty input, `a.b`, `Main`, `item_v2`, `searchlight.flint` or `prod.shop.searchlight.main` as Namespace | Reject before storage access |
+| Unknown Product or another Product's literal supplied as its own | Reject the configuration |
+| Two owners claiming one destination | Reject before serving. A Worker can reference its own configured destination |
 
-Each repository tests its own Product literal and rejects the other two as its own identity. For the length tests, recalculate the final component to reach 64 and 65 bytes with each literal. The examples above show Searchlight. Add a Carabiner integration test comparing the declared Keyspaces with standalone results. A product-specific resource name such as the Index `item_v2` can still follow its own grammar.
+Check each Product against its row and compare standalone and hosted results. An Index such as `item_v2` retains its own grammar. On one cluster callers needing independent data must choose different Namespaces. Separate clusters can reuse the same names.
 
 ### NS-03 · Data selection and authorization
 
-The Host fixes Environment. A verified service identity determines Application and the RPC route selects Product. The Product resolves an explicit Namespace within that scope and checks existing service Grants. Applications decide end-user authorization before invoking the Product. Do not add per-Namespace user roles, certificates or access lists. Keep the service endpoint behind that authorization layer.
+The RPC route selects the Product. The caller supplies the Namespace explicitly and enforces end-user Authorization before calling. The Product checks service Grants and resolves the Namespace in its Registry. A verified identity authenticates a caller and never selects a storage destination. Do not add per-Namespace user roles, certificates or access lists.
+
+Remove Environment and Application from configuration, scheduling and routing. Retire `CARABINER_ENVIRONMENT`, `CARABINER_APPLICATIONS` and the `APP_<name>_` routing prefix from the host. Protect the service endpoint behind the caller's authorization layer in every deployment.
 
 - **Accept** · The same service credentials can select two configured Namespaces. An external denial never reaches product storage.
 - **Reject** · Missing or unknown Namespace, caller-supplied raw Keyspace, or a Cursor or Receipt from another Binding or history. Even the same caller cannot move progress between them.
 
 ### NS-04 · Startup and scale
 
-Within an Environment, Application and Product, share bounded connections for identical service credentials, endpoint and role. Require a Hitch Grant for each exact destination on every Store and a matching Grant on any applicable Gateway. Whistle uses direct access. Validate the complete messaging policy before activation. Current Hitch fixes that policy at bootstrap and permits 64 Topics across a cluster, including private redrive and internal event Topics. Handle discovery and load balancing outside Camp.
+Within a Product, share bounded connections for identical service credentials, endpoint and role. Require a Hitch Grant for each exact destination on every Store and a matching Grant on any applicable Gateway. Whistle uses direct access. Validate the complete messaging policy before activation. Current Hitch fixes that policy at bootstrap and permits 64 Topics across a cluster, including private redrive and internal event Topics. Handle discovery and load balancing outside Camp.
 
 - **Accept** · Two Replicas agree on the same destinations. They reuse one set of durable records. A valid 64-Topic configuration fits.
 - **Reject** · A 65th Topic, a Worker without a registered destination or an inconsistent policy. Adding an RPC Replica must not multiply Topics.
 
 ### NS-05 · Flashlight
 
-Expose Namespace at the current Database level. Keep Collections, local secondary lookup structures and change progress inside it. The Product projects delivered changes and confirms all preceding work in a contiguous sequence of delivered changes before submitting `AckCompleted`. A Group selects progress only. Preserve existing assignment and delivery limits within the shared budgets.
+Replace the public Database selector with Namespace. Keep Collections, local secondary lookup structures and change progress inside it. The Product projects delivered changes and confirms all preceding work in a contiguous sequence of delivered changes before submitting `AckCompleted`. A Group selects progress only. Preserve existing assignment and delivery limits within the shared budgets.
 
 - **Accept** · Two Namespaces store different values under the same Collection and Document identifier. Each read returns its own value.
 - **Reject** · A confirmation from the first advances the second or an uncertain projection is acknowledged.
@@ -157,7 +166,7 @@ Expose Namespace at the current Database level. Keep Collections, local secondar
 
 Today each Index requires an exclusive Keyspace. The proposal selects one Index by Namespace and name. All reads, writes and metadata lookups select the same history. Each query searches one Index.
 
-- **Accept** · The same Index name appears in `shop/main`, `shop/preview` and `blog/main` and produces three independent result sets.
+- **Accept** · The same Index name appears in Namespaces `flint`, `preview` and `blog` and produces three independent result sets.
 - **Reject** · Duplicate names within one Namespace, cross-Index results or relying on a caller-supplied physical name.
 
 ### NS-07 · Searchlight storage proposal
@@ -183,34 +192,36 @@ Each Namespace holds its Topics, Subscriptions and private redrive Topics. Subsc
 - **Accept** · Repeat a Topic name and Subscription name in a different Namespace. A valid Receipt can be reconciled by another Replica using the same durable history.
 - **Reject** · Two Subscriptions of the same name within a Namespace, reusing a Receipt across histories, or exposing a private redrive Topic for ordinary publication.
 
-### NS-10 · Cutover and rollback
+### NS-10 · Fresh initialization
 
-Inventory actual destinations and formats. Never infer the old owner from a name ending in `main`. Fence old writers and maintenance, drain in-flight work and reconcile unknown effects and pending notifications. Preserve the original data. Reuse a compatible destination only after confirming its history. For Searchlight rebuild all affected Indexes into a fresh isolated destination, with new Epochs and the latest state and version of each Document ID, including tombstones. Compare this inventory in both directions and verify query order, scores, counts and absence of old writers before activating new routes and clients together. Keep incompatible readers apart.
+Assume empty storage. During design, each prototype is disposable. Preserving every experimental interface would make each new design depend on earlier experiments. This is a breaking change. Delete obsolete API and SDK entry points, configuration branches, storage readers, compatibility modes and their fixtures. All processes use the new format. There is no data to migrate. Do not build import, fallback or dual-write paths.
 
-- **Accept** · Before any new effect, stop the new route and resume the intact old history.
-- **Reject** · A missing deletion version, mixed layouts, initialization over populated storage or immediate rollback after new writes, changed progress or external effects. Reconcile changes before returning.
+Provision the exact Grants and messaging policy before initialization. Each Product initializes its own empty destinations. Verify the configured ownership and format on every subsequent open. Searchlight initializes multiple Indexes within one Namespace. A second Index must leave its siblings untouched. A restart must preserve each Tombstone and prevent deleted Documents from reappearing. Restarting a Replica must never repeat destructive initialization.
+
+- **Accept** · Initialize `flint` once, write to each Product and replace a Replica. Verify the same data, progress and pending work through the new Replica.
+- **Reject** · Opening the wrong destination, overwriting populated storage during initialization or losing one Index when adding another.
 
 ### NS-11 · Flint
 
-Keep the existing `local.flint.flashlight.main` and `local.flint.whistle.main` destinations where verified compatible. Preserve keys, accounts, pending Outbox records, delivery history and original sender IDs. Continue using the deployed database name until the SDK and configuration change together.
+Configure one Namespace for each issuer deployment. The initializer, server and Worker use the same value. With `flint` the Products resolve `flashlight.flint` and `whistle.flint`. Provision both from empty storage. Remove the Database selector and its compatibility code. Preserve distinct service credentials. Keep accounts, pending Outbox records, delivery history and sender IDs across restarts of this new deployment.
 
-- **Accept** · Verify an existing account and `LookupPublish` for the same Topic and sender's `Message.id` through a replacement Replica within the live seven-day window.
-- **Reject** · Discarding pending deliveries, assigning a new sender ID to bypass uncertainty or automatically replaying at or after the window expires.
+- **Accept** · Create an account, submit a publication, replace a Replica and verify the account and `LookupPublish` for the same Topic and sender's `Message.id` within the live seven-day window.
+- **Reject** · Discarding pending deliveries, assigning a new sender ID to bypass uncertainty or retrying when the remaining window cannot fit the full four-second RPC budget strictly inside it.
 
 ## 4. Review decisions and verification
 
-**Still open** · Go API signatures, default budgets, scheduling weights, maximum disconnected wait, RPC field encoding, Searchlight storage format and migration downtime. The four-byte experiment used a single fixed prefix in memory. It does not establish production latency or throughput. Agree on acceptable regressions before measuring.
+**Still open** · Go API signatures, default budgets, scheduling weights, maximum disconnected wait, RPC field encoding, Searchlight storage format and provisioning commands. The four-byte experiment used a single fixed prefix in memory. It does not establish production latency or throughput. Agree on acceptable regressions before measuring.
 
 | Scope | Evidence today | Required before adoption |
 | --- | --- | --- |
 | CAMP-01 to CAMP-04 | Existing standalone commands build without Carabiner. The new lifecycle is unverified. | Test isolated builds and startup, partial failure, cancellation, readiness, shutdown and late completion. |
-| NS-02 | A prior Lean model proves literal encoding, injectivity and byte bounds for the three Products. | Compare every product implementation against the same valid and invalid examples. |
+| NS-02 | A separate two-field Lean review checks `encode_exact`, `no_collision` and `exact_bytes` for the grammar above. No product implementation is covered. | Compare every product implementation against the same valid and invalid examples. |
 | NS-08 | The model checks the nonempty, all-valid, all-completed ACK predicate given trusted flags. | Verify histories, timing, durable effects, ownership changes and lost replies against Hitch. |
 | NS-12 | The model bounds Worker and Stream occupancy assuming atomic admission and matching releases. | Measure all real resources. Include cancellation, hidden readers and process memory. |
 | NS-13 and NS-14 | Fairness and eventual progress are unverified. | Exercise queue overflow, retry timing, mixed workloads, failure, recovery and ownership transfer. |
-| NS-01, NS-03 to NS-07, NS-09 to NS-11 | New behavior is unverified. | Compare standalone and hosted behavior, isolation and migration on real storage. |
+| NS-01, NS-03 to NS-07, NS-09 to NS-11 | New behavior is unverified. | Compare standalone and hosted behavior, isolation and fresh initialization on real storage. |
 
-Before implementation, model scheduling and lifecycle transitions in Lean. Test examples, boundaries, rejection and reachable states. Compare the same traces against Go. Then exercise faults, restarts and competing Replicas. For Searchlight compare old and proposed layouts on the same cluster shape and data, including concurrent maintenance, hot and cold reads, skewed Indexes, throughput, p95 and p99 latency, allocations and actual storage calls. Record migration load separately.
+Before implementation, model scheduling and lifecycle transitions in Lean. Test examples, boundaries, rejection and reachable states. Compare the same traces against Go. Then exercise faults, restarts and competing Replicas. For Searchlight compare old and proposed layouts on the same cluster shape and data, including concurrent maintenance, hot and cold reads, skewed Indexes, throughput, p95 and p99 latency, allocations and actual storage calls. Measure initialization separately.
 
 ## 5. Existing contracts
 
@@ -225,13 +236,13 @@ The following links pin the reviewed `main` revisions. They describe current beh
 | Searchlight | [#18](https://github.com/anaregdesign/searchlight/issues/18) | [Maintenance · `fb15602`](https://github.com/anaregdesign/searchlight/blob/fb15602659ee5ab0393c873bdc907a0f0e35b3aa/docs/maintenance.md) | NS-06 to NS-08 |
 | Searchlight | [#4](https://github.com/anaregdesign/searchlight/issues/4) | [Benchmark method · `fb15602`](https://github.com/anaregdesign/searchlight/blob/fb15602659ee5ab0393c873bdc907a0f0e35b3aa/docs/benchmarks.md) | NS-07, NS-10 |
 | Whistle | [#45](https://github.com/anaregdesign/whistle/issues/45) | [Delivery and readiness · `6812ecb`](https://github.com/anaregdesign/whistle/blob/6812ecbf55f9d98b26d1d957965098bf93ceeb89/docs/hosting.md) | NS-09, NS-14 |
-| Flint | [#70](https://github.com/anaregdesign/flint/issues/70) | [Migration · `1081fca`](https://github.com/anaregdesign/flint/blob/1081fca6f778cdb4b6b52500d6925cc937b80efd/docs/operations.md) | NS-10 and NS-11 |
+| Flint | [#70](https://github.com/anaregdesign/flint/issues/70) | [Released deployment · `1081fca`](https://github.com/anaregdesign/flint/blob/1081fca6f778cdb4b6b52500d6925cc937b80efd/docs/operations.md) | NS-10 and NS-11 |
 
 See the [Searchlight storage layout](https://github.com/anaregdesign/searchlight/blob/fb15602659ee5ab0393c873bdc907a0f0e35b3aa/docs/storage.md#sl-12--key-layout-and-partitioning) for the key examples in NS-07.
 
 ## 6. Glossary
 
-The terms below cover Camp and the product examples. Regular plurals and sentence case have the same meaning. Code literals keep their original spelling. The last column points to a representative use.
+G-054 was retired when NS-10 changed to fresh initialization. The terms below cover Camp and the product examples. Regular plurals and sentence case have the same meaning. Code literals keep their original spelling. The last column points to a representative use.
 
 | ID | Term | Meaning | Used in |
 | --- | --- | --- | --- |
@@ -243,7 +254,7 @@ The terms below cover Camp and the product examples. Regular plurals and sentenc
 | G-006 | Whistle | The Product that publishes messages and manages delivery. | NS-09 |
 | G-007 | Searchlight | The Product that stores and searches text. | NS-06 |
 | G-008 | Flashlight | The Product that stores Documents and projects changes. | NS-05 |
-| G-009 | Flint | An Application consuming Flashlight and Whistle. | NS-11 |
+| G-009 | Flint | A caller that uses Flashlight and Whistle. | NS-11 |
 | G-010 | Hitch | The storage and event service used by the Products. | CAMP-01 |
 | G-011 | Replica | One running process with its own limits and access to shared durable state. | CAMP-02 |
 | G-012 | Worker | An executor of one bounded product operation at a time. | NS-12 |
@@ -257,10 +268,10 @@ The terms below cover Camp and the product examples. Regular plurals and sentenc
 | G-020 | Ready | A Host can accept its configured role after all required checks pass. | CAMP-04 |
 | G-021 | Stream | One background receive channel including its reader and any reconnect attempt. | NS-12 |
 | G-022 | Queue | Bounded list of Tasks waiting for a Step. Overflow leaves pending state on each affected registration. | NS-12 |
-| G-023 | Environment | Deployment name fixed by configuration. | NS-02 |
-| G-024 | Application | Configured caller scope such as `shop`. One authenticated service identity selects at most one. | NS-02 |
-| G-025 | Namespace | An Application-local name grouping resources within each Product. End-user access is decided externally. | NS-01 |
-| G-026 | Binding | Ordered tuple of Environment, Application, Product and Namespace. Selects one storage destination. | NS-02 |
+| G-023 | Environment | Retired deployment selector in legacy configuration only. | NS-03 |
+| G-024 | Application | Retired caller grouping in legacy configuration only. | NS-03 |
+| G-025 | Namespace | The only caller-selected grouping of resources within a Product on one cluster. | NS-01 |
+| G-026 | Binding | Ordered pair of Product and Namespace. Selects one storage destination. | NS-02 |
 | G-027 | Keyspace | An exact, case-sensitive Hitch storage name. Separators have no routing semantics in Hitch. | NS-02 |
 | G-028 | Registry | Immutable startup mapping from accepted Bindings to their destinations. | NS-02 |
 | G-029 | Grant | Existing permission for a service identity to access a resource or perform an operation. | NS-03 |
@@ -288,7 +299,6 @@ The terms below cover Camp and the product examples. Regular plurals and sentenc
 | G-051 | Scan | Hitch range read with a lower bound included and an upper bound excluded. | NS-07 |
 | G-052 | Outbox | Durable record of an intended external effect saved with the source change. | NS-11 |
 | G-053 | Unknown outcome | An operation may have committed but confirmation was lost. It cannot be treated as failure or success. | NS-14 |
-| G-054 | Cutover | Move traffic and work from fenced old routes to verified new routes. | NS-10 |
 | G-055 | Fairness | Continuously eligible work gets a turn under finite load, available capacity and terminating Steps. | NS-13 |
 | G-056 | Limit | Inclusive upper bound. A reservation that would exceed it cannot start. | NS-12 |
 | G-057 | Scheduling path | Ordered list of opaque keys supplied by a caller to organize Tasks for fair selection. Empty means no grouping. | CAMP-03 |
@@ -309,7 +319,7 @@ The terms below cover Camp and the product examples. Regular plurals and sentenc
 | G-072 | Eligible | Pending or due, within the retry rules, and able to reserve all needed capacity. | NS-13 |
 | G-073 | Admission | The point where a Task receives permission to start one Step after reserving capacity. | CAMP-03 |
 | G-074 | Callback | Caller-provided function that performs the Step and returns its scheduling result. | CAMP-03 |
-| G-075 | Authorization | Decision by the calling Application about which end-user operations may reach a Product. | NS-03 |
+| G-075 | Authorization | Decision by the caller about which end-user operations may reach a Product. | NS-03 |
 | G-076 | Tombstone | Retained identity and version of a deleted Document. | NS-10 |
 | G-077 | Reservation | An allocation against a shared resource limit that cannot be charged to a second Task. | NS-12 |
 | G-078 | Timer | Clock-based signal to recheck work at an indicated time. | NS-12 |
