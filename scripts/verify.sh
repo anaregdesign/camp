@@ -17,3 +17,4 @@ lake env lean -DwarningAsError=true --run Trace.lean | diff -u ../workerpool/tes
 lake env lean -DwarningAsError=true --run Surplus.lean | diff -u ../workerpool/testdata/surplus.txt -
 lake env lean -DwarningAsError=true --run Shutdown.lean | diff -u ../workerpool/testdata/shutdown.txt -
 lake env lean -DwarningAsError=true --run Receiver.lean | diff -u ../workerpool/testdata/receiver.txt -
+lake env lean -DwarningAsError=true --run Multi.lean | diff -u ../workerpool/testdata/multi.txt -
