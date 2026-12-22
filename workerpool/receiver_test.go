@@ -61,7 +61,7 @@ func TestReceiverRegistration(t *testing.T) {
 	}
 	add(t, p, Task{ID: "source", Step: f, Cost: Cost{Receivers: 1, Bytes: 1}})
 	if p.Register(Task{ID: "duplicate", Step: f, Cost: Cost{Receivers: 1, Bytes: 1}}) == nil {
-		t.Fatal("two receivers")
+		t.Fatal("receiver beyond byte budget")
 	}
 }
 

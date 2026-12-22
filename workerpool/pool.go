@@ -15,17 +15,19 @@ import (
 // Limits bound simultaneous work, wake notifications, and registered tasks.
 type Limits struct {
 	Workers, Streams, Controls, Queue, Registrations int
-	Bytes                                            int64
+	// Receivers bounds independent long-lived readers. Zero disables them.
+	Receivers int
+	Bytes     int64
 }
 
 func DefaultLimits() Limits {
-	return Limits{Workers: 8, Streams: 4, Controls: 4, Queue: 1024, Registrations: 65536, Bytes: 256 << 20}
+	return Limits{Workers: 8, Receivers: 2, Streams: 4, Controls: 4, Queue: 1024, Registrations: 65536, Bytes: 256 << 20}
 }
 
 // Cost is reserved as a unit. A task without any slot charges uses one worker.
 type Cost struct {
 	Workers, Streams, Controls int
-	// Receivers selects the single long-lived multiplexed source. It must
+	// Receivers must be one for a long-lived multiplexed source. It must
 	// charge positive Bytes and no other slots. Use WithWorker to process.
 	Receivers int
 	Bytes     int64
@@ -63,6 +65,7 @@ type Stats struct {
 
 type Pool struct {
 	receiverBytes, largestBytes   int64
+	receiverCount                 int
 	mu                            sync.Mutex
 	limits                        Limits
 	tasks                         map[string]*entry
@@ -78,8 +81,11 @@ type Pool struct {
 }
 
 func New(l Limits) (*Pool, error) {
+	if l.Receivers < 0 {
+		return nil, errors.New("workerpool: negative receiver limit")
+	}
 	if l.Workers <= 0 || l.Streams <= 0 || l.Controls <= 0 || l.Bytes <= 0 || l.Queue <= 0 || l.Registrations <= 0 {
-		return nil, errors.New("workerpool: all limits must be positive")
+		return nil, errors.New("workerpool: ordinary limits must be positive")
 	}
 	return &Pool{limits: l, tasks: map[string]*entry{}, started: make(chan struct{}), done: make(chan struct{}), sealed: make(chan struct{}), signal: make(chan struct{}, min(l.Queue, l.Registrations))}, nil
 }
@@ -114,16 +120,20 @@ func (p *Pool) Register(t Task) error {
 	if c.Receivers < 0 || c.Workers < 0 || c.Streams < 0 || c.Controls < 0 || c.Bytes < 0 || !p.available().fits(*c) {
 		return fmt.Errorf("workerpool: invalid or unschedulable task %q", t.ID)
 	}
-	// A permanent receiver must leave every other task individually
-	// schedulable. Use subtraction so even a MaxInt64 limit is safe.
+	// Check remaining capacity before committing registration metadata.
+	// All resident windows plus any one ordinary task must fit. Concurrent
+	// steps still reserve their actual resources in claim.
+	free := p.limits.Bytes - p.receiverBytes
 	if c.Receivers != 0 {
-		if p.receiverBytes != 0 || c.Workers != 0 || c.Streams != 0 || c.Controls != 0 || c.Bytes == 0 || c.Bytes > p.limits.Bytes-p.largestBytes {
+		if c.Receivers != 1 || c.Workers != 0 || c.Streams != 0 || c.Controls != 0 ||
+			c.Bytes == 0 || p.receiverCount >= p.limits.Receivers || c.Bytes > free-p.largestBytes {
 			return fmt.Errorf("workerpool: invalid or unschedulable receiver %q", t.ID)
 		}
-		p.receiverBytes = c.Bytes
+		p.receiverCount++
+		p.receiverBytes += c.Bytes
 	} else {
-		if c.Bytes > p.limits.Bytes-p.receiverBytes {
-			return fmt.Errorf("workerpool: task %q cannot fit alongside receiver", t.ID)
+		if c.Bytes > free {
+			return fmt.Errorf("workerpool: task %q cannot fit alongside receivers", t.ID)
 		}
 		p.largestBytes = max(p.largestBytes, c.Bytes)
 	}

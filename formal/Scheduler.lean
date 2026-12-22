@@ -179,14 +179,117 @@ theorem coexist_iff (b r t : Nat) :
   simp only [coexist,Bool.and_eq_true,decide_eq_true_eq]
   omega
 
-theorem registration_order (b r t : Nat) : coexist b r t = coexist b t r := by
+
+-- Inputs have unique IDs and valid task shapes. The receiver's argument
+-- stores one less than its positive window. Counts model nonnegative Go costs.
+inductive Request where
+  | receiver (extra : Nat)
+  | ordinary (bytes : Nat)
+
+structure Roster where
+  slots : Nat := 0
+  resident : Nat := 0
+  peak : Nat := 0
+  deriving DecidableEq, Repr
+
+def extend (s : Roster) : Request → Roster
+  | .receiver n => { s with slots := s.slots + 1, resident := s.resident + (n+1) }
+  | .ordinary n => { s with peak := max s.peak n }
+
+def within (r b : Nat) (s : Roster) : Bool :=
+  decide (s.slots ≤ r) && coexist b s.resident s.peak
+
+theorem within_iff (r b : Nat) (s : Roster) :
+    within r b s = true ↔ s.slots ≤ r ∧ s.resident + s.peak ≤ b := by
+  simp [within, coexist_iff]
+
+-- Validate before summing. Each rejection leaves the previous state intact.
+def allowed (r b : Nat) (s : Roster) : Request → Bool
+  | .receiver n => decide (s.slots < r) && decide (n+1 ≤ b - s.resident - s.peak)
+  | .ordinary n => decide (n ≤ b - s.resident)
+
+theorem step_exact (r b : Nat) (s : Roster) (h : within r b s) (a : Request) :
+    allowed r b s a = within r b (extend s a) := by
+  rw [within_iff] at h
   apply Bool.eq_iff_iff.mpr
-  rw [coexist_iff,coexist_iff,Nat.add_comm]
+  rw [within_iff]
+  cases a <;> simp [allowed, extend] <;> omega
 
-theorem one_receiver {n : Nat} (h : Reach 1 n) : n = 0 ∨ n = 1 := by
-  have := bounded h
-  omega
+theorem accepted_safe (r b : Nat) (s : Roster) (h : within r b s)
+    (a : Request) (ok : allowed r b s a) :
+    (extend s a).slots ≤ r ∧ (extend s a).resident + (extend s a).peak ≤ b := by
+  rw [step_exact r b s h a, within_iff] at ok
+  exact ok
 
-example : coexist 10 6 4 = true := by decide
-example : coexist 10 6 5 = false := by decide
+def register (r b : Nat) (s : Roster) (a : Request) : Roster :=
+  if allowed r b s a then extend s a else s
+
+theorem rejected (r b : Nat) (s : Roster) (a : Request) (h : allowed r b s a = false) :
+    register r b s a = s := by simp [register, h]
+
+theorem register_safe (r b : Nat) (s : Roster) (h : within r b s) (a : Request) :
+    within r b (register r b s a) := by
+  unfold register
+  split
+  · exact (within_iff _ _ _).mpr (accepted_safe _ _ _ h _ (by assumption))
+  · exact h
+
+def accepts (r b : Nat) (s : Roster) : List Request → Bool
+  | [] => true
+  | a :: xs => allowed r b s a && accepts r b (extend s a) xs
+
+theorem prefix_safe (r b : Nat) (s : Roster) (xs : List Request) :
+    within r b (xs.foldl extend s) → within r b s := by
+  induction xs generalizing s with
+  | nil => exact id
+  | cons a xs ih =>
+    intro h
+    have one := ih (extend s a) h
+    rw [within_iff] at one ⊢
+    cases a <;> simp [extend] at one <;> omega
+
+theorem accepts_exact (r b : Nat) (s : Roster) (xs : List Request) (h : within r b s) :
+    accepts r b s xs = within r b (xs.foldl extend s) := by
+  induction xs generalizing s with
+  | nil => simp [accepts, h]
+  | cons a xs ih =>
+    rw [accepts, step_exact r b s h a, List.foldl_cons]
+    by_cases ok : within r b (extend s a) = true
+    · simp [ok, ih _ ok]
+    · have bad := mt (prefix_safe r b (extend s a) xs) ok
+      simp [ok, bad]
+
+theorem commute (s : Roster) (a b : Request) :
+    extend (extend s a) b = extend (extend s b) a := by
+  cases a <;> cases b <;> simp [extend] <;> omega
+
+theorem permute {xs ys : List Request} (h : xs.Perm ys) (s : Roster) :
+    xs.foldl extend s = ys.foldl extend s := by
+  induction h generalizing s with
+  | nil => rfl
+  | cons a _ ih => exact ih _
+  | swap a b xs => simp only [List.foldl_cons, commute s b a]
+  | trans _ _ h₁ h₂ => exact (h₁ s).trans (h₂ s)
+
+theorem registration_order (r b : Nat) {xs ys : List Request} (h : xs.Perm ys) :
+    accepts r b {} xs = accepts r b {} ys := by
+  have z : within r b {} := by simp [within_iff]
+  rw [accepts_exact _ _ _ _ z, accepts_exact _ _ _ _ z, permute h]
+
+-- Each workload owns a fixed window. Destinations live behind its callback.
+def workloads (xs : List (Nat × List String)) : List Request :=
+  xs.map fun item => .receiver item.1
+
+theorem destination_independent (r b : Nat) (xs ys : List (Nat × List String))
+    (windows : xs.map Prod.fst = ys.map Prod.fst) (tasks : List Request) :
+    accepts r b {} (workloads xs ++ tasks) = accepts r b {} (workloads ys ++ tasks) := by
+  have eq : workloads xs = workloads ys := by
+    simpa [workloads, Function.comp_def] using congrArg (List.map Request.receiver) windows
+  rw [eq]
+
+theorem registration_examples :
+    accepts 2 10 {} [.receiver 2, .ordinary 4, .receiver 2] = true ∧
+    accepts 2 10 {} [.ordinary 5, .receiver 2, .receiver 2] = false ∧
+    accepts 1 10 {} [.receiver 2, .receiver 2] = false ∧
+    accepts 2 10 {} [.receiver 0, .receiver 0, .receiver 0] = false := by decide
 end Scheduler

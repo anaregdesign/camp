@@ -92,7 +92,7 @@ func (f *Cost) protect(available, request Cost) {
 
 func (p *Pool) available() Cost {
 	l := p.limits
-	return Cost{Workers: l.Workers - p.used.Workers, Streams: l.Streams - p.used.Streams, Controls: l.Controls - p.used.Controls, Receivers: 1 - p.used.Receivers, Bytes: l.Bytes - p.used.Bytes}
+	return Cost{Workers: l.Workers - p.used.Workers, Streams: l.Streams - p.used.Streams, Controls: l.Controls - p.used.Controls, Receivers: l.Receivers - p.used.Receivers, Bytes: l.Bytes - p.used.Bytes}
 }
 func (f Cost) fits(c Cost) bool {
 	return c.Receivers <= f.Receivers && c.Workers <= f.Workers && c.Streams <= f.Streams && c.Controls <= f.Controls && c.Bytes <= f.Bytes

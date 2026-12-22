@@ -14,7 +14,7 @@ import (
 
 func small(t *testing.T) *Pool {
 	t.Helper()
-	p, err := New(Limits{Workers: 1, Streams: 1, Controls: 1, Queue: 1, Registrations: 10, Bytes: 1024})
+	p, err := New(Limits{Workers: 1, Streams: 1, Controls: 1, Receivers: 1, Queue: 1, Registrations: 10, Bytes: 1024})
 	if err != nil {
 		t.Fatal(err)
 	}

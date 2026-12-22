@@ -76,19 +76,21 @@ Quiesce is irreversible and idempotent, including before `Run`. Before startup i
 - **Accept** · Two Steps are running at Quiesce. One returns, the Host calls Drain and the other observes cancellation. Join occurs only when that last Step returns.
 - **Reject** · Reporting Join on cancellation alone or transferring an Assignment while an admitted Step can still use it.
 
-### CAMP-07 · One aggregate Receiver
+### CAMP-07 · Aggregate Receiver admission
 
-[Issue #7](https://github.com/anaregdesign/camp/issues/7) adds one Receiver slot to a SharedWorkerPool. Register one Task with `Cost.Receivers` equal to one, zero Workers, Streams and Controls and a positive Byte cost. All costs remain nonnegative. A Receiver may wait for many destinations without keeping a Worker. Connections and delivery credit belong to its caller. Neither destination count nor the number of keys changes the Receiver limit. Reject a second registration and any combination that would prevent a single other registered Task from running alongside the Receiver. Compare its Bytes against the remaining capacity under the Byte limit, in either registration order. Allow exact fit.
+[Issue #9](https://github.com/anaregdesign/camp/issues/9) generalizes the slot in [Issue #7](https://github.com/anaregdesign/camp/issues/7). **CAMP-MULTI-01**. A Receiver declares exactly one slot, positive Bytes and zero Workers, Streams and Controls. Reject negative costs. For all registered Tasks, keep the Receiver count within `Limits.Receivers` and the sum of Receiver reservations plus the largest ordinary Task's Bytes within `Limits.Bytes`. Use zero for an empty maximum. Check remaining capacity before adding each cost. Reject the offending registration without changing the roster, reservations or pending work. Prior successful registrations remain. Valid complete rosters fit in every registration order.
 
-- **Accept** · With ten Bytes a Receiver reserves six and a Stream reserves four. Both may wait concurrently even with one Stream slot.
-- **Reject** · Requiring eleven Bytes in that example, overflow, a second Receiver, or charging a Receiver an idle Worker slot.
+- **Accept** · Two slots, one Worker and ten Bytes allow two three-Byte Receivers with one four-Byte Worker Task. Another four-Byte ordinary Task may also register. Charge both ordinary costs if they run simultaneously.
+- **Reject** · A five-Byte ordinary Task with those two Receivers, a third Receiver, an idle Worker charge or a sum above the signed 64-bit Byte limit.
+
+**CAMP-MULTI-03**. The Host sets the shared count before registration. `DefaultLimits()` supplies two slots. An explicit zero disables Receivers. One slot admits one workload, two allow two independent workloads. Do not register a disabled workload. Keep destinations opaque to Camp. For a given workload and fixed delivery window, one or 1,000 destinations use the same Task and cost. The Product owns transport, routing and settlement.
 
 ### CAMP-08 · Receiver lifecycle
 
-The Receiver may call `WithWorker` for synchronous bounded processing under the normal Worker budget. Retain the Receiver and Byte reservations through this Upgrade. Return the Worker before blocking for another event. Stop a long read on `Quiescing` and honor parent cancellation. Wait for the callback to return before releasing its reservations. Normal coalescing and retry rules apply. No automatic restart occurs during shutdown. A callback that ignores the stop signals can delay Join. The caller bounds its time and the number of physical connections.
+**CAMP-MULTI-02**. Each Receiver may call `WithWorker` for synchronous bounded processing under the shared Worker budget. Retain its own Receiver and Byte reservations through this Upgrade. Return the Worker before blocking for another event. Different Receivers may run at the same time. Repeated Wakes for one Task coalesce. Each Upgrade competes on the normal rotation. Progress assumes cooperative callbacks, prompt release of Workers, eventual scheduling and progress of external operations. Stop a long read on `Quiescing` and honor cancellation. Wait for each callback to return before releasing its reservations. No automatic restart occurs during shutdown. The caller bounds time and physical connections.
 
-- **Accept** · An idle Receiver listens to the stop signal while ordinary Streams, Workers and Controls run. After Quiesce all reservations return to zero.
-- **Reject** · Starting another Receiver for a new destination, overlapping two Receiver callbacks or bypassing the Worker budget during an Upgrade.
+- **Accept** · Two waiting Receivers and ordinary work share one Worker. All three process events. Quiesce followed by Drain and Join returns every reservation.
+- **Reject** · Starting a Receiver per destination, overlapping invocations of one Task, or bypassing the Worker budget during an Upgrade.
 
 ## 2. SharedWorkerPool
 
@@ -98,12 +100,12 @@ The Receiver may call `WithWorker` for synchronous bounded processing under the 
 | --- | --- |
 | `W` | Concurrent executing Steps including child work. Run children inline when no extra slot is available. |
 | `S` | Concurrent ordinary background Streams, including blocked readers and reconnects. |
-| `R` | One aggregate Receiver for the process. Its Byte reservation shares `B`. |
+| `R` | Concurrent aggregate Receivers. All windows share `B`. |
 | `C` | Concurrent control operations. Keep capacity for ACK and recovery independent of idle reads. |
 | `Q` | Number of buffered Wake notifications in the Queue. Keep one pending bit per registration when full. |
 | `B` | Reserved and retained encoded delivery bytes. Charge duplicates and queued and active data until released. |
 
-Use positive limits. Reserve all resources needed for a particular operation together or roll back every partial reservation. Ensure that smaller arrivals cannot indefinitely prevent a waiting larger request from obtaining capacity. During one scheduling decision, protect the maximum outstanding request per resource among earlier blocked Tasks. Allow later Tasks to use the remaining capacity. This lookahead changes no live reservations. Already admitted Streams can still finish their synchronous work. Ensure a legal maximum single delivery fits, including any window that must be replayed. Reserve credit before receiving data. Never hold a Worker while waiting for an idle Stream or a retry time. Limit connections and share them for the same endpoint, role and credentials. Share timers, monitoring and control loops. The Host and Products enforce connection and transport limits. Camp accounts for the reservations they submit. Configure a separate cap on registered metadata. The byte budget covers delivery data only. Measure total memory independently.
+Use positive limits except that `R` may be zero. Reserve all resources needed for a particular operation together or roll back every partial reservation. Ensure that smaller arrivals cannot indefinitely prevent a waiting larger request from obtaining capacity. During one scheduling decision, protect the maximum outstanding request per resource among earlier blocked Tasks. Allow later Tasks to use the remaining capacity. This lookahead changes no live reservations. Already admitted Streams can still finish their synchronous work. Ensure a legal maximum single delivery fits, including any window that must be replayed. Reserve credit before receiving data. Never hold a Worker while waiting for an idle Stream or a retry time. Limit connections and share them for the same endpoint, role and credentials. Share timers, monitoring and control loops. The Host and Products enforce connection and transport limits. Camp accounts for the reservations they submit. Configure a separate cap on registered metadata. The byte budget covers delivery data only. Measure total memory independently.
 
 - **Accept** · Keep `W=8` and `S=4` while increasing from one to ten Namespaces at fixed endpoints and credentials. Measure all six limits, connections, resident goroutines and timers during idle, saturation and cancellation. Metadata and durable progress may grow.
 - **Reject** · A new resident loop or connection for every Namespace, a hidden child pool per registration, an oversized delivery that can never run, or a parent waiting for a child slot when `W=1`.
@@ -243,7 +245,9 @@ Configure one Namespace for each issuer deployment. The initializer, server and 
 
 | Scope | Evidence today | Required before adoption |
 | --- | --- | --- |
-| CAMP-07 and CAMP-08 | `Scheduler.coexist_iff` and `Scheduler.one_receiver` cover exact fit and the Receiver bound. | Compare `TestReceiverOracle` with Lean and test the actual lifecycle under saturation. |
+| CAMP-07 · CAMP-MULTI-01 | `Scheduler.registration_order`, `Scheduler.accepted_safe`, `Scheduler.coexist_iff`. | `TestMultiReceiverOracle` checks all six orders and each prefix. `TestReceiverRegistration` and `TestReceiverOverflow` reject malformed costs and overflow without partial state. |
+| CAMP-08 · CAMP-MULTI-02 | `Scheduler.bounded`, `Scheduler.one_run` and `Scheduler.join_exact` cover individual resource and callback transitions. | `TestReceiverRotation` and `TestReceiverCancellation` exercise concurrent progress, cancellation and shutdown under the race detector. Fair scheduling and callback cooperation remain assumptions. |
+| CAMP-07 · CAMP-MULTI-03 | `Scheduler.destination_independent` projects fixed costs. | `TestReceiverScale` compares 1 and 1,000 opaque destinations under explicit budgets. CI rejects external module dependencies. Physical transport resources remain the caller's responsibility. |
 | CAMP-05 and CAMP-06 | `Scheduler.barrier_trace` and `Scheduler.join_exact` cover admission and Join. The finite oracle compares `TestShutdownOracle` with `formal/Shutdown.lean`. | Exercise upgrade races and escalation under the race detector. No bound on callback duration is proven. |
 | CAMP-01 to CAMP-04 | Existing standalone commands build without Carabiner. The [scheduler checks](../README.md#verification) cover the local lifecycle. Product integration needs independent tests. | Test isolated builds and startup, partial failure, cancellation, readiness, shutdown and late completion. |
 | NS-02 | A separate two-field Lean review checks `encode_exact`, `no_collision` and `exact_bytes` for the grammar above. No product implementation is covered. | Compare every product implementation against the same valid and invalid examples. |
@@ -378,4 +382,5 @@ G-054 was retired when NS-10 changed to fresh initialization. The terms below co
 | G-100 | Join | Observed completion of all admitted Steps after admission ends, signalled by `Done`. | CAMP-06 |
 | G-101 | Escalation | Immediate cancellation request during Quiesce, including a subsequent Drain. | CAMP-06 |
 | G-102 | Upgrade | A Stream, Receiver or Control Step's request for one Worker slot through `WithWorker`. | CAMP-05 |
-| G-103 | Receiver | One long-lived callback per pool that multiplexes events across destinations and uses its own slot. | CAMP-07 |
+| G-103 | Receiver | One long-lived callback per aggregate workload. It multiplexes destinations and reserves its own slot. | CAMP-07 |
+| G-104 | Receiver reservation | One aggregate slot and its positive Byte window. Registration checks coexistence and Step execution charges actual use. | CAMP-MULTI-01 |
